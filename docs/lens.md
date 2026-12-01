@@ -22,10 +22,11 @@ bit-exact, and lens's CPU and CUDA kernels are bit-identical. The tests check th
 ```bash
 uv sync --extra lens-cache                # Pillow, for the PNG cache
 uv sync --extra lens-nvdec                # PyNvVideoCodec (Linux, NVIDIA driver with NVDEC)
-uv pip install "yaak-lens @ git+https://github.com/yaak-ai/lens@feat/v1"
+uv pip install "yaak-lens @ git+https://github.com/yaak-ai/lens@a08cc84cfafc71f8c02ba6e1706312e2b526bcf4"
 ```
 
-`lens` is not yet declared as an extra because the package is private: CI's
+The revision is the one every lens consumer pins (coppernic, rmind, data): bump all
+together, to the release tag once lens is reviewed. `lens` is not yet declared as an extra because the package is private: CI's
 dependency token cannot fetch it. The sources import `lens` and `PyNvVideoCodec`
 lazily, so only the configs that use them need them installed.
 
@@ -53,8 +54,8 @@ source:
 `spec` can be one spec or a list, and `contract_sha256` can be one digest or a list.
 A list matters when a dataset mixes input sizes. The input size is part of the
 contract, so `d12_v1` (1920x1080) and `d12_v1_720p` (1280x720) have different
-digests. Hydra warns that `pkg://lens._spec.hydra` "is not available", because the
-directory has no `__init__.py`. The config group still resolves.
+digests. (lens revisions before 346ac01 lacked the `__init__.py` package markers, so Hydra
+warned that `pkg://lens._spec.hydra` "is not available"; the pinned revision has them.)
 
 ## Contract checks
 
