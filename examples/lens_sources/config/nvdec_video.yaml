@@ -1,0 +1,27 @@
+# Direct video decoding as an rbyte stream source: NVDEC (PyNvVideoCodec, NV12 in
+# device memory) -> lens CUDA plan -> tensor on cuda:${gpu}. Bit-identical to the
+# frame cache made from the same video. Throughput is NVDEC-bound: short-GOP HEVC
+# re-encodes decode 2-4x faster than long-GOP H.264 exports (docs/lens.md).
+defaults:
+  - lens: d12_v1
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://lens._spec.hydra
+
+video_root: ???
+job: ???
+camera: cam_fork
+gpu: 0
+contract_sha256: null
+
+source:
+  _target_: rbyte.streams.lens.LensNvdecVideoSource
+  source: ${video_root}/${job}/${camera}/video.mp4
+  spec: ${lens}
+  gpu: ${gpu}
+  contract_sha256: ${contract_sha256}
+  output: normalized
+  max_frames: 16
+  selftest: true

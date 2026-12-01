@@ -1,0 +1,29 @@
+# A lens frame cache as an rbyte stream source.
+#
+# The lens spec is a plain config node shipped by the lens package (no _target_);
+# only the source is instantiated. On construction the source asserts that the
+# cache's SPEC.json contract (or, for a known pre-lens cache, its template list)
+# matches `lens` and, if set, `contract_sha256` (e.g. read from the checkpoint that
+# is fine-tuned or evaluated). See docs/lens.md.
+defaults:
+  - lens: d12_v1  # lens/v1 spec node from the lens package (spec/hydra/lens/*.yaml)
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://lens._spec.hydra
+
+data_dir: ???
+job: ???
+camera: cam_fork
+# frames/<contract_sha256[:16]> as written by `lens-extract`
+cache_dir: ???
+contract_sha256: null
+
+source:
+  _target_: rbyte.streams.lens.LensFrameCacheSource
+  path: ${data_dir}/${job}/${camera}/frames/${cache_dir}
+  spec: ${lens}
+  contract_sha256: ${contract_sha256}
+  # rgb8: uint8 HWC as cached; normalized: the spec's tensor (identical to serving)
+  output: normalized
