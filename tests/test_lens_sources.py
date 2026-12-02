@@ -284,3 +284,83 @@ def test_nvdec_source_matches_cpu_reference() -> None:
         )
     with pytest.raises(LensContractError, match="spec input"):
         LensNvdecVideoSource(source=YAAK_VIDEO, spec="d12_v1_720p")[0]
+
+
+# a two-level cache: the frames hold a prefix of the model's spec (lens.split), the tail
+# (the remaining ops + normalisation) runs on load
+CROP_SPEC = {
+    "lens": 1,
+    "input": {
+        "format": "rgb8",
+        "size": [1920, 1080],
+        "matrix": "external",
+        "range": "external",
+        "chroma": "external",
+        "source": "external_rgb8",
+    },
+    "ops": [
+        {
+            "op": "resize",
+            "size": [576, 324],
+            "filter": "pil_bilinear",
+            "border": "image",
+        },
+        {
+            "op": "resize",
+            "size": [256, 256],
+            "filter": "pil_bilinear",
+            "border": "image",
+            "box": [0, 2, 576, 322],
+        },
+    ],
+    "output": {
+        "dtype": "f32",
+        "layout": "chw",
+        "norm": {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+        "norm_impl": "exact_v1",
+    },
+}
+
+
+@needs_lens
+def test_prefix_cache_runs_the_tail_on_load(tmp_path: Path) -> None:
+    import lens  # ruff: ignore[import-outside-top-level]
+    import lens.cache  # ruff: ignore[import-outside-top-level]
+
+    frames = np.random.default_rng(3).integers(
+        0, 256, (2, 1080, 1920, 3), dtype=np.uint8
+    )
+    split = lens.split(CROP_SPEC, 1)
+    prefix = split.prefix_plan().run_cpu(
+        frames
+    )  # [2, 324, 576, 3]: what the cache stores
+    d = tmp_path / "cam" / "frames" / split.prefix_contract_sha256[:16]
+    _write_png_cache(d, CROP_SPEC, prefix, spec_json=False)
+    lens.cache.write_prefix_record(d, split, frames=len(prefix))
+
+    src = LensFrameCacheSource(path=d, spec=CROP_SPEC, output=LensOutput.NORMALIZED)
+    assert src.split.at == 1
+    full = lens.Plan(lens.validate(CROP_SPEC)).run_cpu(frames)
+    assert torch.equal(src[[0, 1]], torch.from_numpy(full))  # == the whole chain
+    assert torch.equal(src[1], torch.from_numpy(full[1]))
+    assert torch.equal(
+        LensFrameCacheSource(path=d, spec=CROP_SPEC)[0], torch.from_numpy(prefix[0])
+    )
+
+    # another tail on the same cache: no crop, 400x224 (retrain only, no re-extraction)
+    wide = json.loads(json.dumps(CROP_SPEC))
+    wide["ops"][1] = {
+        "op": "resize",
+        "size": [400, 224],
+        "filter": "pil_bilinear",
+        "border": "image",
+    }
+    out = LensFrameCacheSource(path=d, spec=wide, output=LensOutput.NORMALIZED)[0]
+    assert tuple(out.shape) == (3, 224, 400)
+
+    # a model whose prefix differs (another first resize) is refused
+    other = json.loads(json.dumps(CROP_SPEC))
+    other["ops"][0]["size"] = [640, 360]
+    other["ops"][1]["box"] = [0, 2, 640, 358]
+    with pytest.raises(LensContractError, match="re-extract"):
+        LensFrameCacheSource(path=d, spec=other)

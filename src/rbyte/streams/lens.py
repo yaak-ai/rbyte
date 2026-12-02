@@ -71,7 +71,7 @@ def _lens() -> ModuleType:
     except ImportError as e:
         msg = (
             "this needs the lens package: uv pip install "
-            "'yaak-lens @ git+https://github.com/yaak-ai/lens@a08cc84cfafc71f8c02ba6e1706312e2b526bcf4'"
+            "'yaak-lens @ git+https://github.com/yaak-ai/lens@148cc2ab11e6766b75ea0976be38b6a6e3e0ed32'"
         )
         raise ImportError(msg) from e
     return lens
@@ -205,6 +205,14 @@ def check_cache(
     raise LensContractError(msg)
 
 
+# A two-level cache (lens.cache.write_prefix_record): SPEC.json with stage prefix_rgb8.
+def _is_prefix_cache(d: Path) -> bool:
+    spec_json = d / SPEC_JSON
+    if not spec_json.is_file():
+        return False
+    return json.loads(spec_json.read_text()).get("stage") == "prefix_rgb8"
+
+
 def _unique(indexes: Sequence[int]) -> tuple[list[int], list[int]]:
     uniq = sorted(set(indexes))
     pos = {v: i for i, v in enumerate(uniq)}
@@ -237,24 +245,63 @@ class LensFrameCacheSource(StreamSource[int]):
         allow_known_caches: bool = True,
     ) -> None:
         self._dir = Path(path)
-        self._expected = expected_contracts(spec, contract_sha256)
-        self._record = check_cache(
-            self._dir, self._expected, allow_known_caches=allow_known_caches
-        )
-        frames = self._record.get("frames")
-        self._frames = int(frames) if isinstance(frames, int) else None
         self._decoder = decoder or decode_png_rgb
         self._frame_name = frame_name
         self._index_transform = index_transform
-        self._normalize = None
+        self._normalize: Callable[[npt.NDArray[np.uint8]], npt.ArrayLike] | None = None
+        self._split: Any = None
+        if _is_prefix_cache(self._dir):
+            # a two-level cache: the frames are a prefix of the model's spec (input +
+            # its first ops, RGB8); the tail (the other ops + normalisation) runs on
+            # load
+            self._init_prefix(spec, output)
+        else:
+            self._expected = expected_contracts(spec, contract_sha256)
+            self._record = check_cache(
+                self._dir, self._expected, allow_known_caches=allow_known_caches
+            )
+            if output is LensOutput.NORMALIZED:
+                specs = _as_list(spec)
+                norm_spec = load_spec(
+                    specs[0] if len(specs) == 1 else self._record["spec"]
+                )
+                self._normalize = _lens().Normalize(norm_spec)
+        frames = self._record.get("frames")
+        self._frames = int(frames) if isinstance(frames, int) else None
+
+    def _init_prefix(self, spec: Spec | None, output: LensOutput) -> None:
+        specs = _as_list(spec)
+        if len(specs) != 1:
+            msg = (
+                f"{self._dir}: a prefix cache needs the model's one full `spec` (the "
+                "cache "
+                "holds its first ops; the rest runs on load)"
+            )
+            raise ValueError(msg)
+        _lens()
+        import lens  # ruff: ignore[import-outside-top-level]
+        import lens.cache  # ruff: ignore[import-outside-top-level]
+
+        model = load_spec(specs[0])
+        try:
+            self._split = lens.cache.assert_prefix_cache(self._dir, model)
+        except lens.cache.CacheMismatch as e:
+            raise LensContractError(str(e)) from None
+        self._record = lens.cache.read_spec_json(self._dir)
+        self._expected = {lens.contract_sha256(model)}
         if output is LensOutput.NORMALIZED:
-            specs = _as_list(spec)
-            norm_spec = load_spec(specs[0] if len(specs) == 1 else self._record["spec"])
-            self._normalize = _lens().Normalize(norm_spec)
+            plan = self._split.tail_plan()
+            self._normalize = plan.run_cpu
 
     @property
     def contract_sha256(self) -> str:
+        """The cache's contract (for a prefix cache: the prefix's)."""
         return str(self._record["contract_sha256"])
+
+    @property
+    def split(self) -> Any:  # ruff: ignore[any-type]
+        """The lens Split of a prefix cache (``prefix`` cached, ``tail`` on load)."""
+        return self._split
 
     @property
     def record(self) -> Record:
@@ -279,6 +326,11 @@ class LensFrameCacheSource(StreamSource[int]):
             case _:
                 rgb = self._read(int(cast("int", indexes)))
         if self._normalize is not None:
+            # the tail plan takes [n, ...]
+            if self._split is not None and rgb.ndim == 3:  # ruff: ignore[magic-value-comparison]
+                return torch.from_numpy(
+                    np.ascontiguousarray(self._normalize(rgb[None])[0])
+                )
             return torch.from_numpy(np.ascontiguousarray(self._normalize(rgb)))
         return torch.from_numpy(rgb)
 
