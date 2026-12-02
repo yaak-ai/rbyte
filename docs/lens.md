@@ -22,7 +22,7 @@ bit-exact, and lens's CPU and CUDA kernels are bit-identical. The tests check th
 ```bash
 uv sync --extra lens-cache                # Pillow, for the PNG cache
 uv sync --extra lens-nvdec                # PyNvVideoCodec (Linux, NVIDIA driver with NVDEC)
-uv pip install "yaak-lens @ git+https://github.com/yaak-ai/lens@a08cc84cfafc71f8c02ba6e1706312e2b526bcf4"
+uv pip install "yaak-lens @ git+https://github.com/yaak-ai/lens@b7f80a62f3f81fd142c0e1470811f1b03b08c6ac"
 ```
 
 The revision is the one every lens consumer pins (coppernic, rmind, data): bump all
@@ -76,6 +76,26 @@ leaves the contract unchanged. The source checks that the contract is one of
 `contract_sha256` (if given) and that the video size equals the spec's input size.
 On first use in a process it also runs lens's golden self-test and its plan check
 (CPU == GPU, bit for bit), unless `selftest: false`.
+
+## Two-level caches (prefix + tail)
+
+A frame cache can hold a *prefix* of the model's spec: the input and its first ops as RGB8
+(`lens.split(spec, at=k)`, written with `lens.cache.write_prefix_record`; its SPEC.json says
+`stage: prefix_rgb8`). Give `LensFrameCacheSource` the model's full `spec`: it checks that the
+cache holds a prefix of it (`lens.cache.assert_prefix_cache`) and, with `output: normalized`, runs
+the tail (the remaining ops and the normalisation) on load. The result equals the whole chain bit
+for bit, because every lens op rounds to u8.
+
+So a change to the cheap end of the chain (crop, final size, aspect) needs no new frames, as long
+as the prefix is unchanged; `python -m lens diff old.yaml new.yaml --cache-at k` says so. A model
+whose prefix differs is refused ("re-extract").
+
+```yaml
+_target_: rbyte.streams.lens.LensFrameCacheSource
+path: ${job}/cam_front_left/frames/<prefix contract_sha256[:16]>
+spec: ${preprocess.spec}   # the model's full spec
+output: normalized
+```
 
 ## Direct video: throughput and placement
 
