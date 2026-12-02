@@ -22,7 +22,7 @@ bit-exact, and lens's CPU and CUDA kernels are bit-identical. The tests check th
 ```bash
 uv sync --extra lens-cache                # Pillow, for the PNG cache
 uv sync --extra lens-nvdec                # PyNvVideoCodec (Linux, NVIDIA driver with NVDEC)
-uv pip install "yaak-lens @ git+https://github.com/yaak-ai/lens@b7f80a62f3f81fd142c0e1470811f1b03b08c6ac"
+uv pip install "yaak-lens @ git+https://github.com/yaak-ai/lens@148cc2ab11e6766b75ea0976be38b6a6e3e0ed32"
 ```
 
 The revision is the one every lens consumer pins (coppernic, rmind, data): bump all

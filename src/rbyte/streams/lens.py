@@ -71,7 +71,7 @@ def _lens() -> ModuleType:
     except ImportError as e:
         msg = (
             "this needs the lens package: uv pip install "
-            "'yaak-lens @ git+https://github.com/yaak-ai/lens@b7f80a62f3f81fd142c0e1470811f1b03b08c6ac'"
+            "'yaak-lens @ git+https://github.com/yaak-ai/lens@148cc2ab11e6766b75ea0976be38b6a6e3e0ed32'"
         )
         raise ImportError(msg) from e
     return lens
